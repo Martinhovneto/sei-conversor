@@ -1,0 +1,207 @@
+name: Testes e instaladores
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-build.txt
+      - run: python -m pytest -q
+
+  instalador:
+    needs: testes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, nome: windows-x64 }
+          - { os: macos-latest, nome: macos-apple-silicon }
+          - { os: macos-15-intel, nome: macos-intel }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Dependências
+        run: pip install -r requirements-build.txt
+      - name: Tkinter disponível (senão a janela não abriria)
+        run: python -c "import tkinter; print('Tk', tkinter.TkVersion)"
+      - name: Versão
+        id: versao
+        shell: bash
+        run: echo "valor=$(python -c 'import sei_conversor; print(sei_conversor.__version__)')" >> "$GITHUB_OUTPUT"
+      - name: PyInstaller
+        run: pyinstaller --noconfirm --clean packaging/sei_conversor.spec
+      - name: Teste do executável gerado
+        shell: bash
+        run: |
+          python tests/amostras.py amostras_ci
+          if [ "$RUNNER_OS" = "Windows" ]; then CLI="dist/SEI Conversor/sei-conversor.exe"; else CLI="dist/SEI Conversor/sei-conversor"; fi
+          "$CLI" --versao
+          "$CLI" amostras_ci -o saida_ci
+          python - <<'PY'
+          import json
+          d = json.load(open("saida_ci/processo_pdf.json", encoding="utf-8"))
+          assert d["processo"] == "23000.012345/2024-97", d["processo"]
+          assert len(d["documentos"]) == 3
+          assert d["documentos"][2]["paginas_com_ocr"] == [4], "OCR embutido não funcionou"
+          print("executável OK")
+          PY
+          # a janela precisa abrir (e fechar sozinha) no executável gerado
+          if [ "$RUNNER_OS" = "Windows" ]; then GUI="dist/SEI Conversor/SEI Conversor.exe"; else GUI="dist/SEI Conversor.app/Contents/MacOS/SEI Conversor"; fi
+          SEI_CONVERSOR_AUTOTESTE=1 python -c "import subprocess, sys; subprocess.run([sys.argv[1]], timeout=120, check=True)" "$GUI"
+          echo "janela OK"
+
+      - name: Instalador Windows (Inno Setup)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=${{ steps.versao.outputs.valor }}" packaging\windows\instalador.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Teste do instalador Windows (instala, usa, desinstala)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $inst = Get-ChildItem dist\*-Instalador.exe | Select-Object -First 1
+          $dir = 'C:\SEIConversorTeste'
+          Start-Process -FilePath $inst.FullName -Wait -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=$dir",'/LOG=instalacao.log'
+          if (-not (Test-Path "$dir\SEI Conversor.exe")) { Get-Content instalacao.log -Tail 30; throw 'instalação não criou o executável' }
+          $atalho = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\SEI Conversor.lnk'
+          if (-not (Test-Path $atalho)) { throw "atalho não encontrado: $atalho" }
+          & "$dir\sei-conversor.exe" amostras_ci -o saida_instalado -f json -q
+          if ($LASTEXITCODE -ne 0) { throw "programa instalado falhou ($LASTEXITCODE)" }
+          $d = Get-Content saida_instalado\processo_pdf.json -Raw -Encoding utf8 | ConvertFrom-Json
+          if ($d.documentos.Count -ne 3 -or $d.documentos[2].paginas_com_ocr[0] -ne 4) { throw 'saída do programa instalado incorreta' }
+          Write-Host "instalado OK: $($d.documentos.Count) documentos, OCR na página $($d.documentos[2].paginas_com_ocr[0])"
+          Start-Process -FilePath "$dir\unins000.exe" -Wait -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
+          for ($i = 0; $i -lt 30 -and (Test-Path "$dir\SEI Conversor.exe"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$dir\SEI Conversor.exe") { throw 'desinstalação não removeu o programa' }
+          if (Test-Path $atalho) { throw 'desinstalação não removeu o atalho' }
+          Write-Host 'desinstalado OK'
+
+      - name: ZIP portátil Windows (sem instalador) e teste
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = "dist\SEI-Conversor-${{ steps.versao.outputs.valor }}-Windows-x64-Portatil.zip"
+          Compress-Archive -Path 'dist\SEI Conversor' -DestinationPath $zip -CompressionLevel Optimal
+          # pasta com acento e espaço: exercita o caminho não-ASCII dos dados de OCR
+          $destino = 'C:\Teste Portátil João'
+          Expand-Archive -Path $zip -DestinationPath $destino
+          & (Join-Path $destino 'SEI Conversor\sei-conversor.exe') amostras_ci -o saida_portatil -f json -q
+          if ($LASTEXITCODE -ne 0) { throw "versão portátil falhou ($LASTEXITCODE)" }
+          $d = Get-Content saida_portatil\processo_pdf.json -Raw -Encoding utf8 | ConvertFrom-Json
+          if ($d.documentos.Count -ne 3 -or $d.documentos[2].paginas_com_ocr[0] -ne 4) { throw 'saída da versão portátil incorreta (OCR?)' }
+          $env:SEI_CONVERSOR_AUTOTESTE = '1'
+          $p = Start-Process -FilePath (Join-Path $destino 'SEI Conversor\SEI Conversor.exe') -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'janela da versão portátil não fechou' }
+          if ($p.ExitCode -ne 0) { throw "janela da versão portátil falhou ($($p.ExitCode))" }
+          Write-Host ("portátil OK: {0:N1} MB; OCR na página {1} a partir de '{2}'; cópia em PUBLIC: {3}" -f ((Get-Item $zip).Length / 1MB), $d.documentos[2].paginas_com_ocr[0], $destino, (Test-Path "$env:PUBLIC\SEIConversor\tessdata"))
+
+      - name: DMG macOS
+        if: runner.os == 'macOS'
+        run: bash packaging/macos/criar_dmg.sh "${{ steps.versao.outputs.valor }}"
+
+      - name: Teste do DMG (monta e usa o app de dentro dele)
+        if: runner.os == 'macOS'
+        run: |
+          DMG=$(ls dist/*.dmg | head -1)
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint /tmp/sei_dmg
+          test -L /tmp/sei_dmg/Applications
+          APP="/tmp/sei_dmg/SEI Conversor.app"
+          codesign --verify --deep --strict "$APP"
+          file "$APP/Contents/MacOS/SEI Conversor"
+          "$APP/Contents/MacOS/sei-conversor" amostras_ci -o saida_dmg -f json -q
+          python -c "import json; d=json.load(open('saida_dmg/processo_pdf.json')); assert len(d['documentos'])==3 and d['documentos'][2]['paginas_com_ocr']==[4]; print('dmg OK')"
+          SEI_CONVERSOR_AUTOTESTE=1 python -c "import subprocess, sys; subprocess.run([sys.argv[1]], timeout=120, check=True)" "$APP/Contents/MacOS/SEI Conversor"
+          echo "janela do DMG OK"
+          hdiutil detach /tmp/sei_dmg
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: SEI-Conversor-${{ matrix.nome }}
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.dmg
+          if-no-files-found: error
+
+      # Microsoft Store: o .msix vai SEM assinatura (a Store assina). A identidade vem das variáveis
+      # do repositório MSIX_* (Partner Center > Identidade do produto); sem elas sai um pacote de desenvolvimento.
+      - name: MSIX (pacote para a Microsoft Store, sem assinatura)
+        id: msix
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+          MSIX_DISPLAY_NAME: ${{ vars.MSIX_DISPLAY_NAME }}
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\msix\montar_msix.ps1 -Versao "${{ steps.versao.outputs.valor }}"
+
+      - name: Teste do MSIX (assina cópia, instala, usa pelo alias, abre a janela, desinstala)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: >-
+          powershell -NoProfile -ExecutionPolicy Bypass -File packaging\msix\testar_msix.ps1
+          -Msix "${{ steps.msix.outputs.msix }}"
+          ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && '-Wack' || '' }}
+
+      - name: Artefato MSIX para a Store (NÃO assinado; enviar no Partner Center)
+        if: runner.os == 'Windows' && steps.msix.outputs.loja == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: MSIX-Loja-sem-assinatura
+          path: |
+            dist/msix/*-Loja.msix
+            dist/msix/loja-imagens/*.png
+          if-no-files-found: error
+
+      - name: Artefato MSIX de teste (assinatura descartável; só para sideload em VM)
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v6
+        with:
+          name: MSIX-Teste-assinado
+          path: |
+            dist/msix/*.msix
+            dist/msix/teste/*.msix
+            dist/msix/teste/*.cer
+            dist/msix/teste/wack*
+          if-no-files-found: warn
+
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: instalador
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: pacotes
+          pattern: SEI-Conversor-*   # Release só com .exe/.zip/.dmg (MSIX vai para a Store)
+          merge-multiple: true
+      - name: Release no GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la pacotes
+          gh release create "$GITHUB_REF_NAME" pacotes/* --repo "$GITHUB_REPOSITORY" --title "SEI Conversor $GITHUB_REF_NAME" --generate-notes
