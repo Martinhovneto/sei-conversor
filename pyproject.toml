@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sei-conversor"
+dynamic = ["version"]
+description = "Converte processos do SEI (PDF ou ZIP) em Markdown e JSON, com OCR em português embutido."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "AGPL-3.0-only"
+dependencies = ["pymupdf==1.28.2", "markdownify>=1.2", "beautifulsoup4>=4.12"]
+
+[project.scripts]
+sei-conversor = "sei_conversor.cli:main"
+
+[project.gui-scripts]
+sei-conversor-gui = "sei_conversor.gui:main"
+
+[tool.setuptools]
+packages = ["sei_conversor"]
+
+[tool.setuptools.dynamic]
+version = { attr = "sei_conversor.__version__" }
+
+[tool.setuptools.package-data]
+sei_conversor = ["recursos/*", "recursos/tessdata/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
