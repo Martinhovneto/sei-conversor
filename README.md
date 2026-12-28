@@ -21,7 +21,7 @@ Roda em **Windows** e **macOS** com instalador, sem precisar instalar Python, Te
 
 ## Instalação
 
-Baixe o instalador na página **Releases** do repositório (ou em **Actions → último build → Artifacts**):
+Quando os pacotes estiverem publicados, baixe o instalador na página **Releases** do repositório:
 
 - **Windows 10/11 (64 bits):** `SEI-Conversor-x.y.z-Windows-x64-Instalador.exe`. Instala na pasta do usuário
   (não pede administrador), cria atalho no Menu Iniciar e, opcionalmente, no menu **Enviar para** do Explorador
@@ -30,10 +30,14 @@ Baixe o instalador na página **Releases** do repositório (ou em **Actions → 
   Para instalar para todos os usuários em `C:\Program Files`, rode o instalador como administrador com `/ALLUSERS`.
 - **Windows sem instalar (portátil):** `SEI-Conversor-x.y.z-Windows-x64-Portatil.zip`. Descompacte em qualquer pasta e
   abra `SEI Conversor.exe` (a linha de comando é `sei-conversor.exe`, na mesma pasta).
-- **macOS 11+:** `SEI-Conversor-x.y.z-macOS-AppleSilicon.dmg` (M1/M2/M3/M4) ou `...-macOS-Intel.dmg`.
-  Abra o .dmg e arraste o app para **Aplicativos**. Por não ser notarizado pela Apple, na primeira vez vá em
-  **Ajustes do Sistema → Privacidade e Segurança → Abrir Mesmo Assim** (ou rode
-  `xattr -dr com.apple.quarantine "/Applications/SEI Conversor.app"`).
+- **macOS:** escolha `SEI-Conversor-x.y.z-macOS-AppleSilicon.dmg` para Macs com chips Apple da série M, ou `SEI-Conversor-x.y.z-macOS-Intel.dmg` para Macs Intel. O macOS 11+ é o alvo declarado do projeto; a compatibilidade efetiva depende da validação de cada pacote.
+  Em **menu Apple → Sobre Este Mac**, confira o chip ou processador antes de baixar. Abra o DMG e arraste o aplicativo para **Aplicativos**.
+  Os pacotes não são notarizados pela Apple. Na primeira abertura, o Gatekeeper pode bloquear o aplicativo. Após verificar a origem e a integridade do download, tente abri-lo e, se necessário, use **Ajustes do Sistema → Privacidade e Segurança → Abrir Mesmo Assim** (quando disponível). Não desative globalmente as proteções do macOS.
+  A disponibilidade de cada DMG depende da aprovação da compilação e dos testes correspondentes.
+
+### Validação e distribuição dos instaladores
+
+As versões para Windows e macOS são compiladas separadamente pelo GitHub Actions. Na branch principal, os pacotes testados são enviados a um Release em rascunho, evitando a cota de artefatos temporários do Actions. O rascunho não equivale a uma publicação pública. A distribuição depende da aprovação dos testes e da revisão final. Para macOS, a rotina prevista monta cada DMG, verifica a assinatura disponível e executa o conversor e a interface gráfica. A notarização oficial da Apple permanece pendente.
 
 ## Uso
 
