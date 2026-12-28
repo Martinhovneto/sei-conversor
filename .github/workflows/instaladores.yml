@@ -18,6 +18,27 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Restaurar modelo OCR português verificado
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib
+          import pathlib
+          import urllib.request
+          path = pathlib.Path("sei_conversor/recursos/tessdata/por.traineddata")
+          expected = "e9f373e95c66b4bf557c263721ef31f78e5bc301"
+          if path.exists():
+              data = path.read_bytes()
+          else:
+              url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/por.traineddata"
+              with urllib.request.urlopen(url, timeout=60) as response:
+                  data = response.read(3000000)
+          digest = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+          if digest != expected:
+              raise SystemExit("Modelo OCR não corresponde ao original: " + digest)
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_bytes(data)
+          PY
       - run: pip install -r requirements-build.txt
       - run: python -m pytest -q
 
@@ -36,6 +57,27 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Restaurar modelo OCR português verificado
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib
+          import pathlib
+          import urllib.request
+          path = pathlib.Path("sei_conversor/recursos/tessdata/por.traineddata")
+          expected = "e9f373e95c66b4bf557c263721ef31f78e5bc301"
+          if path.exists():
+              data = path.read_bytes()
+          else:
+              url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/87416418657359cb625c412a48b6e1d6d41c29bd/por.traineddata"
+              with urllib.request.urlopen(url, timeout=60) as response:
+                  data = response.read(3000000)
+          digest = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+          if digest != expected:
+              raise SystemExit("Modelo OCR não corresponde ao original: " + digest)
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_bytes(data)
+          PY
       - name: Dependências
         run: pip install -r requirements-build.txt
       - name: Tkinter disponível (senão a janela não abriria)
